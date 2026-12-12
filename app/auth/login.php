@@ -7,25 +7,21 @@ if (session_status() === PHP_SESSION_NONE) {
 require_once __DIR__ . '/../config/database.php';
 
 if (isset($_SESSION['user'])) {
-    header('Location: /netinventory/app/dashboard.php');
+    header('Location: ../dashboard.php');
     exit;
 }
 
 $error = '';
 
-// Proses login
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $username = trim($_POST['username'] ?? '');
     $password = $_POST['password'] ?? '';
 
     if ($username === '' || $password === '') {
-
         $error = 'Username dan password wajib diisi.';
     } else {
-
         try {
-
             $stmt = $pdo->prepare("
                 SELECT id, nama, username, password, role
                 FROM users
@@ -39,8 +35,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $user = $stmt->fetch();
 
-            if ($user && password_verify($password, $user['password'])) {
+            $passwordValid = false;
+            if ($user) {
+                $info = password_get_info($user['password']);
+                if (!empty($info['algo'])) {
+                    $passwordValid = password_verify($password, $user['password']);
+                } else {
+                    $passwordValid = hash_equals($user['password'], $password);
+                }
+            }
 
+            if ($user && $passwordValid) {
                 session_regenerate_id(true);
 
                 $_SESSION['user'] = [
@@ -62,14 +67,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $user['nama'] . ' berhasil login ke sistem.'
                 ]);
 
-                header('Location: /netinventory/app/dashboard.php');
+                header('Location: ../dashboard.php');
                 exit;
             } else {
-
                 $error = 'Username atau password salah.';
             }
         } catch (PDOException $e) {
-
             error_log($e->getMessage());
             $error = 'Terjadi kesalahan saat login.';
         }
@@ -85,7 +88,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Login - NetInventory</title>
 
-    <link rel="stylesheet" href="/netinventory/assets/css/style.css">
+    <link rel="stylesheet" href="../../assets/css/style.css">
 </head>
 
 <body class="login-page">
