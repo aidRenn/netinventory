@@ -1,15 +1,31 @@
-
 <?php
 
 require_once __DIR__ . '/../includes/auth_check.php';
 require_once __DIR__ . '/../config/database.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: index.php');
+    header('Location: /netinventory/app/devices/index.php');
     exit;
 }
 
+// Validasi CSRF
+if (
+    !isset($_POST['csrf_token']) ||
+    !hash_equals($_SESSION['csrf_token'] ?? '', $_POST['csrf_token'])
+) {
+    http_response_code(403);
+    exit('Permintaan tidak valid. Silakan kembali dan coba lagi.');
+}
+
 $id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT);
+
+if (!$id || $id < 1) {
+    header('Location: /netinventory/app/devices/index.php');
+    exit;
+}
+
+$allowedTypes = ['Router', 'Switch', 'Access Point', 'Modem', 'Server'];
+$allowedStatuses = ['Aktif', 'Maintenance', 'Tidak Aktif'];
 
 $nama = trim($_POST['nama_perangkat'] ?? '');
 $jenis = trim($_POST['jenis'] ?? '');
@@ -19,65 +35,47 @@ $lokasi = trim($_POST['lokasi'] ?? '');
 $status = trim($_POST['status'] ?? '');
 $keterangan = trim($_POST['keterangan'] ?? '');
 
-$allowedTypes = [
-    'Router',
-    'Switch',
-    'Access Point',
-    'Modem',
-    'Server'
-];
-
-$allowedStatuses = [
-    'Aktif',
-    'Maintenance',
-    'Tidak Aktif'
-];
-
 if (
-    !$id ||
     $nama === '' ||
     !in_array($jenis, $allowedTypes, true) ||
     $merek === '' ||
     $lokasi === '' ||
-    !in_array($status, $allowedStatuses, true)
+    !in_array($status, $allowedStatuses, true) ||
+    strlen($nama) > 100 ||
+    strlen($merek) > 100 ||
+    strlen($ip) > 45 ||
+    strlen($lokasi) > 150
 ) {
-    header('Location: index.php?error=invalid');
+    header('Location: /netinventory/app/devices/edit.php?id=' . $id . '&error=invalid');
     exit;
 }
 
 if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP) === false) {
-    header('Location: edit.php?id=' . $id . '&error=invalid_ip');
+    header('Location: /netinventory/app/devices/edit.php?id=' . $id . '&error=invalid_ip');
     exit;
 }
 
 try {
+    $pdo->beginTransaction();
 
-    // Pastikan perangkat tersedia
-    $check = $pdo->prepare("
-        SELECT id
-        FROM devices
-        WHERE id = ?
-    ");
-
+    $check = $pdo->prepare("SELECT id FROM devices WHERE id = ?");
     $check->execute([$id]);
 
     if (!$check->fetch()) {
-        header('Location: index.php');
+        $pdo->rollBack();
+        header('Location: /netinventory/app/devices/index.php');
         exit;
     }
 
-    // Update perangkat
     $stmt = $pdo->prepare("
-        UPDATE devices SET
-
-            nama_perangkat = :nama,
+        UPDATE devices
+        SET nama_perangkat = :nama,
             jenis = :jenis,
             merek = :merek,
             ip_address = :ip,
             lokasi = :lokasi,
             status = :status,
             keterangan = :keterangan
-
         WHERE id = :id
     ");
 
@@ -89,33 +87,32 @@ try {
         'lokasi' => $lokasi,
         'status' => $status,
         'keterangan' => $keterangan !== '' ? $keterangan : null,
-        'id' => $id
+        'id' => $id,
     ]);
 
-    // Catat aktivitas
     $log = $pdo->prepare("
-        INSERT INTO activity_logs
-        (user_id, activity, description)
+        INSERT INTO activity_logs (user_id, activity, description)
         VALUES (?, ?, ?)
     ");
 
     $log->execute([
         $_SESSION['user']['id'],
         'Edit Perangkat',
-        $_SESSION['user']['nama'] . ' memperbarui perangkat ' . $nama . '.'
+        $_SESSION['user']['nama'] . ' memperbarui perangkat ' . $nama . '.',
     ]);
 
-    header('Location: index.php?success=updated');
+    $pdo->commit();
+
+    header('Location: /netinventory/app/devices/index.php?success=updated');
     exit;
 } catch (PDOException $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
 
     error_log($e->getMessage());
 
-    if ($e->getCode() === '23000') {
-        header('Location: edit.php?id=' . $id . '&error=duplicate_ip');
-        exit;
-    }
-
-    header('Location: edit.php?id=' . $id . '&error=failed');
+    $errorCode = $e->getCode() === '23000' ? 'duplicate_ip' : 'failed';
+    header('Location: /netinventory/app/devices/edit.php?id=' . $id . '&error=' . $errorCode);
     exit;
 }

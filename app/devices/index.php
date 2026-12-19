@@ -2,347 +2,304 @@
 
 require_once __DIR__ . '/../includes/auth_check.php';
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../includes/pagination.php';
+require_once __DIR__ . '/../includes/search.php';
 
-$user = $_SESSION['user'];
+$pageTitle = 'Data Perangkat';
+$pageDescription = 'Kelola seluruh inventory perangkat jaringan.';
+$extraScripts = ['/netinventory/assets/js/live-search.js?v=1'];
 
-// Mengambil seluruh data perangkat
-$stmt = $pdo->query("
-    SELECT *
+function e($value)
+{
+    return htmlspecialchars((string) ($value ?? ''), ENT_QUOTES, 'UTF-8');
+}
+
+// Daftar kolom yang diizinkan untuk filter pencarian
+$deviceSearchFields = [
+    'all' => [
+        'label' => 'Semua Kolom',
+        'columns' => [
+            'nama_perangkat',
+            'jenis',
+            'merek',
+            'ip_address',
+            'lokasi',
+            'status',
+        ],
+    ],
+    'nama_perangkat' => [
+        'label' => 'Nama Perangkat',
+        'columns' => ['nama_perangkat'],
+    ],
+    'jenis' => [
+        'label' => 'Jenis',
+        'columns' => ['jenis'],
+    ],
+    'merek' => [
+        'label' => 'Merek',
+        'columns' => ['merek'],
+    ],
+    'ip_address' => [
+        'label' => 'IP Address',
+        'columns' => ['ip_address'],
+    ],
+    'lokasi' => [
+        'label' => 'Lokasi',
+        'columns' => ['lokasi'],
+    ],
+    'status' => [
+        'label' => 'Status',
+        'columns' => ['status'],
+    ],
+];
+
+$searchFilter = getSearchFilter($deviceSearchFields, 'keyword', 'field', 'all');
+
+// 1. Hitung total perangkat
+$countStmt = $pdo->prepare("
+    SELECT COUNT(*)
     FROM devices
-    ORDER BY created_at DESC
+    {$searchFilter['whereSql']}
 ");
+
+foreach ($searchFilter['bindings'] as $placeholder => $value) {
+    $countStmt->bindValue($placeholder, $value, PDO::PARAM_STR);
+}
+
+$countStmt->execute();
+$totalDevices = (int) $countStmt->fetchColumn();
+
+$totalText = $searchFilter['keyword'] !== ''
+    ? 'Ditemukan ' . number_format($totalDevices) . ' perangkat.'
+    : 'Total ' . number_format($totalDevices) . ' perangkat terdaftar.';
+
+// 2. Hitung pagination
+$pagination = getPagination($totalDevices);
+
+// 3. Ambil data perangkat sesuai filter & halaman aktif
+$stmt = $pdo->prepare("
+    SELECT id, nama_perangkat, jenis, merek, ip_address, lokasi, status
+    FROM devices
+    {$searchFilter['whereSql']}
+    ORDER BY created_at DESC, id DESC
+    LIMIT :limit OFFSET :offset
+");
+
+foreach ($searchFilter['bindings'] as $placeholder => $value) {
+    $stmt->bindValue($placeholder, $value, PDO::PARAM_STR);
+}
+
+$stmt->bindValue(':limit', $pagination['limit'], PDO::PARAM_INT);
+$stmt->bindValue(':offset', $pagination['offset'], PDO::PARAM_INT);
+$stmt->execute();
 
 $devices = $stmt->fetchAll();
 
-// Mengamankan output
-function e($value)
-{
-    return htmlspecialchars((string)($value ?? ''), ENT_QUOTES, 'UTF-8');
+// Render baris tabel
+ob_start();
+
+if (count($devices) > 0):
+    foreach ($devices as $index => $device):
+?>
+        <tr>
+            <td><?= $pagination['offset'] + $index + 1 ?></td>
+
+            <td>
+                <strong><?= e($device['nama_perangkat']) ?></strong>
+            </td>
+
+            <td><?= e($device['jenis']) ?></td>
+
+            <td><?= e($device['merek']) ?></td>
+
+            <td><?= e($device['ip_address'] ?: '-') ?></td>
+
+            <td><?= e($device['lokasi']) ?></td>
+
+            <td>
+                <span class="status-badge status-<?= e(strtolower(str_replace(' ', '-', $device['status']))) ?>">
+                    <?= e($device['status']) ?>
+                </span>
+            </td>
+
+            <td>
+                <div class="action-buttons">
+
+                    <a
+                        href="/netinventory/app/devices/edit.php?id=<?= (int) $device['id'] ?>"
+                        class="btn-edit">
+                        Edit
+                    </a>
+
+                    <form
+                        action="/netinventory/app/devices/delete.php"
+                        method="POST"
+                        data-confirm-delete
+                        data-confirm-title="Hapus Perangkat"
+                        data-item-type="perangkat"
+                        data-item-name="<?= e($device['nama_perangkat']) ?>">
+
+                        <input
+                            type="hidden"
+                            name="id"
+                            value="<?= (int) $device['id'] ?>">
+
+                        <button type="submit" class="btn-delete">
+                            Hapus
+                        </button>
+
+                    </form>
+
+                </div>
+            </td>
+        </tr>
+    <?php
+    endforeach;
+else:
+    ?>
+    <tr>
+        <td colspan="8" class="empty-state">
+            <?php if ($searchFilter['keyword'] !== ''): ?>
+                Data perangkat dengan kata kunci "<?= e($searchFilter['keyword']) ?>"
+                pada kolom <strong><?= e($searchFilter['fieldLabel']) ?></strong> tidak ditemukan.
+            <?php else: ?>
+                Belum ada data perangkat.
+            <?php endif; ?>
+        </td>
+    </tr>
+<?php
+endif;
+
+$rowsHtml = ob_get_clean();
+
+// Render pagination bar
+ob_start();
+
+renderPagination('/netinventory/app/devices/index.php', $pagination, [
+    'itemLabel' => 'perangkat',
+    'selectId' => 'deviceLimitSelect',
+    'params' => getSearchParams($searchFilter),
+]);
+
+$paginationHtml = ob_get_clean();
+
+// Respons JSON untuk live search
+if (($_GET['ajax'] ?? '') === '1') {
+    header('Content-Type: application/json; charset=UTF-8');
+
+    echo json_encode([
+        'total' => $totalDevices,
+        'totalText' => $totalText,
+        'page' => $pagination['page'],
+        'limit' => $pagination['limit'],
+        'rows' => $rowsHtml,
+        'pagination' => $paginationHtml,
+    ]);
+    exit;
 }
 
+require __DIR__ . '/../includes/header.php';
+require __DIR__ . '/../includes/sidebar.php';
+require __DIR__ . '/../includes/topbar.php';
 ?>
 
-<!DOCTYPE html>
-<html lang="id">
-
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-    <title>Data Perangkat - NetInventory</title>
-
-    <link rel="stylesheet" href="/netinventory/assets/css/style.css">
-</head>
-
-<body class="dashboard-page">
-
-    <div class="app-layout">
-
-        <!-- SIDEBAR -->
-        <aside class="sidebar">
-
-            <div class="sidebar-brand">
-                <div class="brand-logo">NI</div>
-
-                <div class="brand-info">
-                    <h2>NetInventory</h2>
-                    <span>Network Inventory System</span>
-                </div>
-            </div>
-
-            <div class="sidebar-menu">
-
-                <p class="menu-label">MENU UTAMA</p>
-
-                <a href="/netinventory/app/dashboard.php" class="menu-item">
-                    <span class="menu-icon">▦</span>
-                    <span>Dashboard</span>
-                </a>
-
-                <a href="/netinventory/app/devices/index.php" class="menu-item active">
-                    <span class="menu-icon">▣</span>
-                    <span>Data Perangkat</span>
-                </a>
-
-                <?php if ($user['role'] === 'Admin'): ?>
-                    <a href="/netinventory/app/users/index.php" class="menu-item">
-                        <span class="menu-icon">♙</span>
-                        <span>Manajemen Pengguna</span>
-                    </a>
-                <?php endif; ?>
-
-                <a href="/netinventory/app/logs/index.php" class="menu-item">
-                    <span class="menu-icon">◷</span>
-                    <span>Log Aktivitas</span>
-                </a>
-
-            </div>
-
-            <div class="sidebar-bottom">
-
-                <div class="sidebar-user">
-
-                    <div class="user-avatar">
-                        <?= strtoupper(substr($user['nama'], 0, 1)) ?>
-                    </div>
-
-                    <div class="sidebar-user-info">
-                        <strong><?= e($user['nama']) ?></strong>
-                        <span><?= e($user['role']) ?></span>
-                    </div>
-
-                </div>
-
-                <a href="/netinventory/app/auth/logout.php" class="logout-link">
-                    <span>↪</span>
-                    Keluar
-                </a>
-
-            </div>
-
-        </aside>
-
-
-        <!-- MAIN CONTENT -->
-        <main class="main-content">
-
-            <!-- TOPBAR -->
-            <header class="topbar">
-
-                <div>
-                    <h1>Data Perangkat</h1>
-                    <p>Kelola seluruh inventory perangkat jaringan.</p>
-                </div>
-
-                <div class="topbar-user">
-
-                    <div class="topbar-user-info">
-                        <strong><?= e($user['nama']) ?></strong>
-                        <span><?= e($user['role']) ?></span>
-                    </div>
-
-                    <div class="user-avatar">
-                        <?= strtoupper(substr($user['nama'], 0, 1)) ?>
-                    </div>
-
-                </div>
-
-            </header>
-
-
-            <!-- CONTENT -->
-            <section class="dashboard-content">
-
-                <!-- Judul halaman -->
-                <div class="welcome-section">
-
-                    <div>
-                        <h2>Daftar Perangkat</h2>
-
-                        <p>
-                            Kelola dan pantau seluruh perangkat jaringan
-                            yang terdaftar di NetInventory.
-                        </p>
-                    </div>
-
-                    <a href="/netinventory/app/devices/create.php" class="btn-primary">
-                        + Tambah Perangkat
-                    </a>
-
-                </div>
-
-
-                <!-- Notifikasi -->
-                <?php if (isset($_GET['success'])): ?>
-
-                    <div class="alert-success">
-
-                        <?php
-                        if ($_GET['success'] === 'created') {
-                            echo 'Perangkat berhasil ditambahkan.';
-                        } elseif ($_GET['success'] === 'updated') {
-                            echo 'Data perangkat berhasil diperbarui.';
-                        } elseif ($_GET['success'] === 'deleted') {
-                            echo 'Perangkat berhasil dihapus.';
-                        }
-                        ?>
-
-                    </div>
-
-                <?php endif; ?>
-
-
-                <?php if (isset($_GET['error'])): ?>
-
-                    <div class="alert-danger">
-
-                        <?php
-                        if ($_GET['error'] === 'duplicate_ip') {
-                            echo 'IP Address sudah digunakan perangkat lain.';
-                        } elseif ($_GET['error'] === 'invalid_ip') {
-                            echo 'Format IP Address tidak valid.';
-                        } else {
-                            echo 'Terjadi kesalahan. Silakan periksa kembali data.';
-                        }
-                        ?>
-
-                    </div>
-
-                <?php endif; ?>
-
-
-                <!-- TABEL DATA PERANGKAT -->
-                <div class="content-card">
-
-                    <!-- Header kartu -->
-                    <div class="card-heading">
-
-                        <div>
-                            <h3>Data Inventory</h3>
-
-                            <p>
-                                Total <?= number_format(count($devices)) ?>
-                                perangkat terdaftar.
-                            </p>
-                        </div>
-
-                        <!-- Pencarian -->
-                        <div class="search-box">
-
-                            <input
-                                type="text"
-                                id="deviceSearch"
-                                placeholder="Cari perangkat..."
-                                autocomplete="off">
-
-                            <span>⌕</span>
-
-                        </div>
-
-                    </div>
-
-
-                    <!-- Tabel -->
-                    <div class="table-responsive">
-
-                        <table class="dashboard-table device-table">
-
-                            <thead>
-                                <tr>
-                                    <th>No.</th>
-                                    <th>Nama Perangkat</th>
-                                    <th>Jenis</th>
-                                    <th>Merek</th>
-                                    <th>IP Address</th>
-                                    <th>Lokasi</th>
-                                    <th>Status</th>
-                                    <th>Aksi</th>
-                                </tr>
-                            </thead>
-
-                            <tbody id="deviceTableBody">
-
-                                <?php if (count($devices) > 0): ?>
-
-                                    <?php foreach ($devices as $index => $device): ?>
-
-                                        <tr>
-
-                                            <td><?= $index + 1 ?></td>
-
-                                            <td>
-                                                <strong>
-                                                    <?= e($device['nama_perangkat']) ?>
-                                                </strong>
-                                            </td>
-
-                                            <td><?= e($device['jenis']) ?></td>
-
-                                            <td><?= e($device['merek']) ?></td>
-
-                                            <td>
-                                                <?= e($device['ip_address'] ?: '-') ?>
-                                            </td>
-
-                                            <td><?= e($device['lokasi']) ?></td>
-
-                                            <td>
-                                                <span class="status-badge status-<?= strtolower(str_replace(' ', '-', $device['status'])) ?>">
-                                                    <?= e($device['status']) ?>
-                                                </span>
-                                            </td>
-
-                                            <td>
-                                                <div class="action-buttons">
-
-                                                    <a
-                                                        href="/netinventory/app/devices/edit.php?id=<?= (int)$device['id'] ?>"
-                                                        class="btn-edit">
-                                                        Edit
-                                                    </a>
-
-                                                    <form
-                                                        action="/netinventory/app/devices/delete.php"
-                                                        method="POST"
-                                                        onsubmit="return confirm('Yakin ingin menghapus perangkat ini?')">
-
-                                                        <input
-                                                            type="hidden"
-                                                            name="id"
-                                                            value="<?= (int)$device['id'] ?>">
-
-                                                        <button type="submit" class="btn-delete">
-                                                            Hapus
-                                                        </button>
-
-                                                    </form>
-
-                                                </div>
-                                            </td>
-
-                                        </tr>
-
-                                    <?php endforeach; ?>
-
-                                <?php else: ?>
-
-                                    <tr>
-                                        <td colspan="8" class="empty-state">
-                                            Belum ada data perangkat.
-                                        </td>
-                                    </tr>
-
-                                <?php endif; ?>
-
-                            </tbody>
-
-                        </table>
-
-                    </div>
-
-
-                    <!-- Indikator pencarian -->
-                    <div id="searchLoading" class="search-loading" style="display: none;">
-                        Memuat data...
-                    </div>
-
-                </div>
-
-            </section>
-
-
-            <!-- FOOTER -->
-            <footer class="dashboard-footer">
-                &copy; <?= date('Y') ?> NetInventory. All rights reserved.
-            </footer>
-
-        </main>
+<!-- CONTENT -->
+<section class="dashboard-content">
+
+    <div class="welcome-section">
+
+        <div>
+            <h2>Daftar Perangkat</h2>
+
+            <p>
+                Kelola dan pantau seluruh perangkat jaringan
+                yang terdaftar di NetInventory.
+            </p>
+        </div>
+
+        <a href="/netinventory/app/devices/create.php" class="btn-primary">
+            + Tambah Perangkat
+        </a>
 
     </div>
 
-    <script src="/netinventory/assets/js/app.js"></script>
-    <script src="/netinventory/assets/js/devices.js"></script>
+    <!-- NOTIFIKASI -->
+    <?php if (isset($_GET['success'])): ?>
+        <div class="alert-success">
+            <?php
+            if ($_GET['success'] === 'created') {
+                echo 'Perangkat berhasil ditambahkan.';
+            } elseif ($_GET['success'] === 'updated') {
+                echo 'Data perangkat berhasil diperbarui.';
+            } elseif ($_GET['success'] === 'deleted') {
+                echo 'Perangkat berhasil dihapus.';
+            }
+            ?>
+        </div>
+    <?php endif; ?>
 
-</body>
+    <!-- TABEL PERANGKAT -->
+    <div class="content-card">
 
-</html>
+        <div class="card-heading">
+
+            <div>
+                <h3>Data Inventory</h3>
+
+                <p id="deviceTotalText">
+                    <?= e($totalText) ?>
+                </p>
+            </div>
+
+            <?php renderSearchForm('/netinventory/app/devices/index.php', $searchFilter, [
+                'placeholder' => 'Cari perangkat...',
+                'inputId' => 'deviceSearch',
+                'limit' => $pagination['limit'],
+                'defaultLimit' => $pagination['defaultLimit'],
+                'liveSearch' => true,
+                'targetBody' => '#deviceTableBody',
+                'targetPagination' => '#devicePagination',
+                'targetTotal' => '#deviceTotalText',
+                'targetLoading' => '#searchLoading',
+            ]); ?>
+
+        </div>
+
+        <div class="table-responsive">
+
+            <table class="dashboard-table device-table">
+
+                <thead>
+                    <tr>
+                        <th>No.</th>
+                        <th>Nama Perangkat</th>
+                        <th>Jenis</th>
+                        <th>Merek</th>
+                        <th>IP Address</th>
+                        <th>Lokasi</th>
+                        <th>Status</th>
+                        <th>Aksi</th>
+                    </tr>
+                </thead>
+
+                <tbody id="deviceTableBody">
+                    <?= $rowsHtml ?>
+                </tbody>
+
+            </table>
+
+        </div>
+
+        <div id="searchLoading" class="search-loading" style="display: none;">
+            Memuat data...
+        </div>
+
+        <div id="devicePagination">
+            <?= $paginationHtml ?>
+        </div>
+
+    </div>
+
+</section>
+
+<?php require __DIR__ . '/../includes/footer.php'; ?>

@@ -1,26 +1,25 @@
 <?php
 $user = $_SESSION['user'];
+$pageTitle = $pageTitle ?? 'Dashboard';
+$pageDescription = $pageDescription ?? 'Sistem Inventory Provider Jaringan Internet';
 ?>
 
 <header class="topbar">
 
     <div>
-        <h1><?= htmlspecialchars($pageTitle ?? 'Dashboard') ?></h1>
-
-        <p>
-            <?= htmlspecialchars($pageDescription ?? 'Sistem Inventory Provider Jaringan Internet') ?>
-        </p>
+        <h1><?= htmlspecialchars($pageTitle, ENT_QUOTES, 'UTF-8') ?></h1>
+        <p><?= htmlspecialchars($pageDescription, ENT_QUOTES, 'UTF-8') ?></p>
     </div>
 
-    <div class="topbar-profile">
+    <div class="topbar-user">
 
-        <div class="profile-avatar">
-            <?= strtoupper(substr($user['nama'], 0, 1)) ?>
+        <div class="topbar-user-info">
+            <strong><?= htmlspecialchars($user['nama'], ENT_QUOTES, 'UTF-8') ?></strong>
+            <span><?= htmlspecialchars($user['role'], ENT_QUOTES, 'UTF-8') ?></span>
         </div>
 
-        <div>
-            <strong><?= htmlspecialchars($user['nama']) ?></strong>
-            <span><?= htmlspecialchars($user['role']) ?></span>
+        <div class="user-avatar">
+            <?= htmlspecialchars(strtoupper(substr($user['nama'], 0, 1)), ENT_QUOTES, 'UTF-8') ?>
         </div>
 
     </div>

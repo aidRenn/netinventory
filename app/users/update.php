@@ -1,4 +1,3 @@
-
 <?php
 
 require_once __DIR__ . '/../includes/auth_check.php';
@@ -19,7 +18,8 @@ if (
     !isset($_POST['csrf_token']) ||
     !hash_equals($_SESSION['csrf_token'] ?? '', $_POST['csrf_token'])
 ) {
-    die('Permintaan tidak valid. Silakan kembali dan coba lagi.');
+    http_response_code(403);
+    exit('Permintaan tidak valid. Silakan kembali dan coba lagi.');
 }
 
 // Mengambil data
@@ -37,8 +37,7 @@ $role = $_POST['role'] ?? '';
 function fail($message, $id)
 {
     $_SESSION['user_error'] = $message;
-
-    header('Location: /netinventory/app/users/edit.php?id=' . (int)$id);
+    header('Location: /netinventory/app/users/edit.php?id=' . (int) $id);
     exit;
 }
 
@@ -58,10 +57,7 @@ if (strlen($nama) > 100 || strlen($username) > 50) {
 }
 
 if (!preg_match('/^[a-zA-Z0-9_.-]+$/', $username)) {
-    fail(
-        'Username hanya boleh menggunakan huruf, angka, titik, garis bawah, dan tanda hubung.',
-        $id
-    );
+    fail('Username hanya boleh menggunakan huruf, angka, titik, garis bawah, dan tanda hubung.', $id);
 }
 
 if (!in_array($role, ['Admin', 'Petugas'], true)) {
@@ -97,26 +93,22 @@ if ($checkUsername->fetch()) {
 
 // Validasi password
 if ($password !== '') {
-
-    if (strlen($password) < 6) {
-        fail('Password baru minimal harus terdiri dari 6 karakter.', $id);
+    if (strlen($password) < 8) {
+        fail('Password baru minimal harus terdiri dari 8 karakter.', $id);
     }
 
     if ($password !== $passwordConfirmation) {
         fail('Konfirmasi password baru tidak sesuai.', $id);
     }
 } elseif ($passwordConfirmation !== '') {
-
     fail('Isi password baru terlebih dahulu.', $id);
 }
 
 // Proses update
 try {
-
     $pdo->beginTransaction();
 
     if ($password !== '') {
-
         $passwordHash = password_hash($password, PASSWORD_DEFAULT);
 
         $stmt = $pdo->prepare("
@@ -130,10 +122,9 @@ try {
             $username,
             $passwordHash,
             $role,
-            $id
+            $id,
         ]);
     } else {
-
         $stmt = $pdo->prepare("
             UPDATE users
             SET nama = ?, username = ?, role = ?
@@ -144,7 +135,7 @@ try {
             $nama,
             $username,
             $role,
-            $id
+            $id,
         ]);
     }
 
@@ -157,14 +148,13 @@ try {
     $log->execute([
         $_SESSION['user']['id'],
         'Edit Pengguna',
-        'Memperbarui data pengguna ' . $username . ' dengan role ' . $role
+        'Memperbarui data pengguna ' . $username . ' dengan role ' . $role,
     ]);
 
     $pdo->commit();
 
     // Memperbarui session jika akun sendiri diedit
-    if ((int)$id === (int)$_SESSION['user']['id']) {
-
+    if ((int) $id === (int) $_SESSION['user']['id']) {
         $_SESSION['user']['nama'] = $nama;
         $_SESSION['user']['username'] = $username;
         $_SESSION['user']['role'] = $role;
@@ -173,12 +163,10 @@ try {
     header('Location: /netinventory/app/users/index.php?success=updated');
     exit;
 } catch (PDOException $e) {
-
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
 
     error_log($e->getMessage());
-
     fail('Gagal memperbarui data pengguna.', $id);
 }

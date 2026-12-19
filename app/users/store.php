@@ -1,5 +1,5 @@
-
 <?php
+
 require_once __DIR__ . '/../includes/auth_check.php';
 require_once __DIR__ . '/../config/database.php';
 
@@ -9,7 +9,7 @@ if ($_SESSION['user']['role'] !== 'Admin') {
 }
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: index.php');
+    header('Location: /netinventory/app/users/index.php');
     exit;
 }
 
@@ -18,7 +18,8 @@ if (
     !isset($_POST['csrf_token']) ||
     !hash_equals($_SESSION['csrf_token'] ?? '', $_POST['csrf_token'])
 ) {
-    die('Permintaan tidak valid. Silakan kembali dan coba lagi.');
+    http_response_code(403);
+    exit('Permintaan tidak valid. Silakan kembali dan coba lagi.');
 }
 
 $nama = trim($_POST['nama'] ?? '');
@@ -30,7 +31,7 @@ $role = $_POST['role'] ?? '';
 function fail($message)
 {
     $_SESSION['user_error'] = $message;
-    header('Location: create.php');
+    header('Location: /netinventory/app/users/create.php');
     exit;
 }
 
@@ -47,8 +48,8 @@ if (!preg_match('/^[a-zA-Z0-9_.-]+$/', $username)) {
     fail('Username hanya boleh menggunakan huruf, angka, titik, garis bawah, dan tanda hubung.');
 }
 
-if (strlen($password) < 6) {
-    fail('Password minimal harus terdiri dari 6 karakter.');
+if (strlen($password) < 8) {
+    fail('Password minimal harus terdiri dari 8 karakter.');
 }
 
 if ($password !== $passwordConfirmation) {
@@ -81,10 +82,8 @@ try {
         $nama,
         $username,
         $passwordHash,
-        $role
+        $role,
     ]);
-
-    $newUserId = $pdo->lastInsertId();
 
     $log = $pdo->prepare("
         INSERT INTO activity_logs (user_id, activity, description)
@@ -94,12 +93,12 @@ try {
     $log->execute([
         $_SESSION['user']['id'],
         'Tambah Pengguna',
-        'Menambahkan pengguna ' . $username . ' dengan role ' . $role
+        'Menambahkan pengguna ' . $username . ' dengan role ' . $role,
     ]);
 
     $pdo->commit();
 
-    header('Location: index.php?success=created');
+    header('Location: /netinventory/app/users/index.php?success=created');
     exit;
 } catch (PDOException $e) {
     if ($pdo->inTransaction()) {

@@ -1,5 +1,5 @@
-
 <?php
+
 require_once __DIR__ . '/../includes/auth_check.php';
 require_once __DIR__ . '/../config/database.php';
 
@@ -9,45 +9,41 @@ if ($_SESSION['user']['role'] !== 'Admin') {
 }
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: index.php');
+    header('Location: /netinventory/app/users/index.php');
     exit;
 }
 
+// Validasi CSRF
 if (
     !isset($_POST['csrf_token']) ||
     !hash_equals($_SESSION['csrf_token'] ?? '', $_POST['csrf_token'])
 ) {
-    die('Permintaan tidak valid. Silakan kembali dan coba lagi.');
+    http_response_code(403);
+    exit('Permintaan tidak valid. Silakan kembali dan coba lagi.');
 }
 
 $id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT);
 
 if (!$id || $id < 1) {
-    header('Location: index.php');
+    header('Location: /netinventory/app/users/index.php');
     exit;
 }
 
-// Admin tidak boleh menghapus akun sendiri
-if ((int)$id === (int)$_SESSION['user']['id']) {
-    header('Location: index.php?error=self_delete');
+if ((int) $id === (int) $_SESSION['user']['id']) {
+    header('Location: /netinventory/app/users/index.php?error=self_delete');
     exit;
 }
 
 try {
     $pdo->beginTransaction();
 
-    $stmt = $pdo->prepare("
-        SELECT username
-        FROM users
-        WHERE id = ?
-    ");
+    $stmt = $pdo->prepare("SELECT username FROM users WHERE id = ?");
     $stmt->execute([$id]);
-
     $targetUser = $stmt->fetch();
 
     if (!$targetUser) {
         $pdo->rollBack();
-        header('Location: index.php?error=not_found');
+        header('Location: /netinventory/app/users/index.php?error=not_found');
         exit;
     }
 
@@ -62,12 +58,12 @@ try {
     $log->execute([
         $_SESSION['user']['id'],
         'Hapus Pengguna',
-        'Menghapus pengguna ' . $targetUser['username']
+        'Menghapus pengguna ' . $targetUser['username'],
     ]);
 
     $pdo->commit();
 
-    header('Location: index.php?success=deleted');
+    header('Location: /netinventory/app/users/index.php?success=deleted');
     exit;
 } catch (PDOException $e) {
     if ($pdo->inTransaction()) {
@@ -75,7 +71,6 @@ try {
     }
 
     error_log($e->getMessage());
-
-    header('Location: index.php?error=delete_failed');
+    header('Location: /netinventory/app/users/index.php?error=delete_failed');
     exit;
 }
